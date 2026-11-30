@@ -94,4 +94,11 @@ interface JobDao {
 
     @Query("SELECT * FROM jobs ORDER BY updated_at DESC LIMIT :limit OFFSET :offset")
     suspend fun getRecentJobs(limit: Int, offset: Int = 0): List<JobEntity>
+
+    @Query("UPDATE jobs SET deep_analysis = :analysis, updated_at = :updatedAt WHERE job_id = :jobId")
+    suspend fun updateDeepAnalysis(
+        jobId: String,
+        analysis: String,
+        updatedAt: Long = System.currentTimeMillis()
+    )
 }

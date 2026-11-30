@@ -238,6 +238,14 @@ class JobRepository(private val db: AppDatabase) {
         llmAuditDao.getTodayTotalTokens(start, end)
     }
 
+    suspend fun getJobById(jobId: String): JobEntity? = withContext(Dispatchers.IO) {
+        jobDao.findByJobId(jobId)
+    }
+
+    suspend fun saveDeepAnalysis(jobId: String, analysis: String) = withContext(Dispatchers.IO) {
+        jobDao.updateDeepAnalysis(jobId, analysis)
+    }
+
     private fun getTodayTimeRange(): Pair<Long, Long> {
         val calendar = Calendar.getInstance()
         calendar.set(Calendar.HOUR_OF_DAY, 0)

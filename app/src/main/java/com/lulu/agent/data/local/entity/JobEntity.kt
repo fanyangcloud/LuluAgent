@@ -70,11 +70,16 @@ data class JobEntity(
     @ColumnInfo(name = "last_chat_timestamp")
     val lastChatTimestamp: Long = 0L, // 最近一次对话交互时间
 
+    @ColumnInfo(name = "deep_analysis")
+    val deepAnalysis: String = "",
+
     @ColumnInfo(name = "created_at")
     val createdAt: Long = System.currentTimeMillis(),
 
     @ColumnInfo(name = "updated_at")
     val updatedAt: Long = System.currentTimeMillis()
+
+
 ) {
     companion object {
         const val STATUS_DISCOVERED = "DISCOVERED"         // 列表刚扫描发现

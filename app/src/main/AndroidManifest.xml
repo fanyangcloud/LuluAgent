@@ -54,6 +54,7 @@
             android:name=".ui.dashboard.HistoryRecordActivity"
             android:exported="false"
             android:label="岗位投递流水" />
+        <activity android:name="com.lulu.agent.ui.dashboard.JobDetailActivity" />
 
         <!-- 无障碍服务核心通道 -->
         <service

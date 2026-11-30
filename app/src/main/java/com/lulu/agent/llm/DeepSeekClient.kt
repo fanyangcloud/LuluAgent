@@ -18,6 +18,7 @@ import com.lulu.agent.llm.model.response.JDEvalResponse
 import com.lulu.agent.llm.model.response.LlmOutputParser
 import com.lulu.agent.llm.prompt.PromptManager
 import kotlinx.coroutines.CancellationException
+import com.lulu.agent.data.local.entity.JobEntity
 
 /**
  * 可配置双协议大模型网络门面单例
@@ -295,6 +296,96 @@ class DeepSeekClient(
             "ping"
         )
         LlmOutputParser.ping(response.text)
+    }
+
+    /**
+     * 对已记录岗位进行深度推理剖析（纯文本输出，供详情页懒加载并缓存）
+     */
+    suspend fun analyzeJobDeeply(job: JobEntity): Result<String> {
+        val storedConfig = try { configRepository.getLlmConfig().validated() } catch (e: IllegalArgumentException) {
+            return Result.failure(e)
+        }
+        if (tokenUsageTracker.isBudgetExceeded()) {
+            return Result.failure(IllegalStateException("今日模型预算已超出限额，自动化熔断保护"))
+        }
+
+        // DeepSeek 默认使用 deepseek-reasoner；自定义服务商保留用户原有模型
+        val targetConfig = if (storedConfig.endpoint().host == "api.deepseek.com") {
+            storedConfig.copy(model = DeepSeekChatRequest.MODEL_REASONER)
+        } else {
+            storedConfig
+        }
+
+        val (systemPrompt, userPrompt) = promptManager.buildDeepAnalysisPrompts(job)
+        val startTime = System.currentTimeMillis()
+
+        val networkResult = apiResult {
+            transport.generate(
+                config = targetConfig,
+                system = systemPrompt,
+                user = userPrompt,
+                temperature = null,
+                jsonMode = false,
+                timeoutSeconds = 180L
+            )
+        }
+
+        val duration = System.currentTimeMillis() - startTime
+        return networkResult.fold(
+            onSuccess = { response ->
+                val text = response.text.trim()
+                if (text.isBlank()) {
+                    val err = "模型未返回有效分析内容"
+                    jobRepository.recordLLMAudit(
+                        scene = "DEEP_ANALYSIS",
+                        jobId = job.jobId,
+                        modelName = targetConfig.model,
+                        prompt = userPrompt,
+                        response = "",
+                        promptTokens = 0,
+                        completionTokens = 0,
+                        totalTokens = 0,
+                        durationMs = duration,
+                        isSuccess = false,
+                        errorMessage = err
+                    )
+                    Result.failure(IllegalStateException(err))
+                } else {
+                    tokenUsageTracker.recordTokens(response.inputTokens, response.outputTokens)
+                    jobRepository.recordLLMAudit(
+                        scene = "DEEP_ANALYSIS",
+                        jobId = job.jobId,
+                        modelName = targetConfig.model,
+                        prompt = userPrompt,
+                        response = text,
+                        promptTokens = response.inputTokens,
+                        completionTokens = response.outputTokens,
+                        totalTokens = response.totalTokens,
+                        durationMs = duration,
+                        isSuccess = true
+                    )
+                    Log.i(tag, "✅ 岗位深度分析完成 | 模型: ${targetConfig.model} | 耗时: ${duration}ms")
+                    Result.success(text)
+                }
+            },
+            onFailure = { error ->
+                val errMsg = error.message ?: "网络异常"
+                jobRepository.recordLLMAudit(
+                    scene = "DEEP_ANALYSIS",
+                    jobId = job.jobId,
+                    modelName = targetConfig.model,
+                    prompt = userPrompt,
+                    response = "",
+                    promptTokens = 0,
+                    completionTokens = 0,
+                    totalTokens = 0,
+                    durationMs = duration,
+                    isSuccess = false,
+                    errorMessage = errMsg
+                )
+                Result.failure(error)
+            }
+        )
     }
 
     private suspend fun recordFailedAudit(

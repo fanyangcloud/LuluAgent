@@ -12,8 +12,8 @@ android {
         applicationId = "com.lulu.agent"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -63,4 +63,7 @@ dependencies {
 
     // 加密存储 (存放 DeepSeek API Key 与简历)
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation("io.noties.markwon:core:4.6.2")
+// 如果需要支持 Markdown 表格，再多加这一行（不需要表格可不加）：
+    implementation("io.noties.markwon:ext-tables:4.6.2")
 }

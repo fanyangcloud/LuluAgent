@@ -12,6 +12,8 @@ import com.lulu.agent.data.local.entity.ChatMessageEntity
 import com.lulu.agent.data.local.entity.CompanyEntity
 import com.lulu.agent.data.local.entity.JobEntity
 import com.lulu.agent.data.local.entity.LLMAuditLogEntity
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -20,7 +22,7 @@ import com.lulu.agent.data.local.entity.LLMAuditLogEntity
         LLMAuditLogEntity::class,
         ChatMessageEntity::class // 🌟 注册新气泡表
     ],
-    version = 2, // 🌟 升级至版本 2
+    version = 3, // 🌟 升级至版本 3
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -32,6 +34,11 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         private const val DB_NAME = "boss_agent.db"
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE jobs ADD COLUMN deep_analysis TEXT NOT NULL DEFAULT ''")
+            }
+        }
 
         @Volatile
         private var INSTANCE: AppDatabase? = null
@@ -43,6 +50,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     DB_NAME
                 )
+                    .addMigrations(MIGRATION_2_3)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }

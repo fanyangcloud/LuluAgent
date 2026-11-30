@@ -1,5 +1,6 @@
 package com.lulu.agent.ui.dashboard
 
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -7,11 +8,14 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.RelativeLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -31,8 +35,13 @@ class HistoryRecordActivity : AppCompatActivity() {
 
     private lateinit var recyclerView: RecyclerView
     private lateinit var emptyTv: TextView
+    private lateinit var searchInput: EditText
+    private lateinit var clearSearchBtn: TextView
+
+    private val allRecords = mutableListOf<JobEntity>()
     private val records = mutableListOf<JobEntity>()
     private val adapter = HistoryAdapter(records)
+    private var currentQuery: String = ""
 
     private val colorBg = Color.parseColor("#F8F9FB")
     private val colorCard = Color.WHITE
@@ -52,6 +61,8 @@ class HistoryRecordActivity : AppCompatActivity() {
     private fun buildContentView(): View {
         val root = RelativeLayout(this).apply {
             setBackgroundColor(colorBg)
+            isFocusable = true
+            isFocusableInTouchMode = true
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -65,6 +76,15 @@ class HistoryRecordActivity : AppCompatActivity() {
         ).apply { addRule(RelativeLayout.ALIGN_PARENT_TOP) }
         root.addView(topBar, topBarParams)
 
+        val searchBar = createSearchBar().apply { id = View.generateViewId() }
+        val searchBarParams = RelativeLayout.LayoutParams(
+            RelativeLayout.LayoutParams.MATCH_PARENT,
+            RelativeLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            addRule(RelativeLayout.BELOW, topBar.id)
+        }
+        root.addView(searchBar, searchBarParams)
+
         val listContainer = FrameLayout(this).apply {
             val p = dp2px(4)
             setPadding(0, p, 0, dp2px(12))
@@ -73,7 +93,7 @@ class HistoryRecordActivity : AppCompatActivity() {
             RelativeLayout.LayoutParams.MATCH_PARENT,
             RelativeLayout.LayoutParams.MATCH_PARENT
         ).apply {
-            addRule(RelativeLayout.BELOW, topBar.id)
+            addRule(RelativeLayout.BELOW, searchBar.id)
         }
 
         recyclerView = RecyclerView(this).apply {
@@ -106,6 +126,70 @@ class HistoryRecordActivity : AppCompatActivity() {
         root.addView(listContainer, listParams)
 
         return root
+    }
+
+    private fun createSearchBar(): View {
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(colorBg)
+            setPadding(dp2px(16), dp2px(2), dp2px(16), dp2px(8))
+        }
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp2px(12).toFloat()
+                setColor(colorCard)
+                setStroke(dp2px(1), colorCardStroke)
+            }
+            setPadding(dp2px(12), dp2px(8), dp2px(10), dp2px(8))
+        }
+
+        val iconTv = TextView(this).apply {
+            text = "🔍"
+            textSize = 13f
+            includeFontPadding = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp2px(8) }
+        }
+
+        searchInput = EditText(this).apply {
+            hint = "搜索职位、公司、城市或评语..."
+            setHintTextColor(colorTextSub)
+            setTextColor(colorTextMain)
+            textSize = 13f
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            background = null
+            setPadding(0, 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            doAfterTextChanged { editable ->
+                val query = editable?.toString().orEmpty()
+                clearSearchBtn.visibility = if (query.isNotEmpty()) View.VISIBLE else View.GONE
+                filterRecords(query)
+            }
+        }
+
+        clearSearchBtn = TextView(this).apply {
+            text = "✕"
+            textSize = 13f
+            setTextColor(colorTextSub)
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(dp2px(6), dp2px(2), dp2px(4), dp2px(2))
+            setOnClickListener {
+                searchInput.setText("")
+            }
+        }
+
+        box.addView(iconTv)
+        box.addView(searchInput)
+        box.addView(clearSearchBtn)
+        wrapper.addView(box)
+        return wrapper
     }
 
     private fun createTopBar(): View {
@@ -166,11 +250,46 @@ class HistoryRecordActivity : AppCompatActivity() {
                 db.jobDao().getRecentJobs(limit = 100)
             }
 
-            records.clear()
-            records.addAll(list)
-            adapter.notifyDataSetChanged()
+            allRecords.clear()
+            allRecords.addAll(list)
+            filterRecords(currentQuery)
+        }
+    }
 
-            emptyTv.visibility = if (records.isEmpty()) View.VISIBLE else View.GONE
+    private fun filterRecords(query: String) {
+        currentQuery = query
+        val trimmed = query.trim()
+
+        records.clear()
+        if (trimmed.isEmpty()) {
+            records.addAll(allRecords)
+        } else {
+            val keywords = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            records.addAll(
+                allRecords.filter { item ->
+                    val searchableText = buildString {
+                        append(item.title).append(' ')
+                        append(item.companyName).append(' ')
+                        append(item.city).append(' ')
+                        append(item.salaryText).append(' ')
+                        append(item.evalReason).append(' ')
+                        append(item.hrName)
+                    }
+                    keywords.all { kw -> searchableText.contains(kw, ignoreCase = true) }
+                }
+            )
+        }
+
+        adapter.notifyDataSetChanged()
+        if (records.isEmpty()) {
+            emptyTv.text = if (trimmed.isNotEmpty() && allRecords.isNotEmpty()) {
+                "🔍 没有找到匹配的探路记录\n换个关键词试试吧~"
+            } else {
+                "🦌 还没有探路脚印呢\n启动小鹿后，每一次敲门和评价都会温存在这里~"
+            }
+            emptyTv.visibility = View.VISIBLE
+        } else {
+            emptyTv.visibility = View.GONE
         }
     }
 
@@ -396,6 +515,12 @@ class HistoryRecordActivity : AppCompatActivity() {
 
             val sdf = SimpleDateFormat("MM月dd日 HH:mm", Locale.getDefault())
             holder.timeTv.text = sdf.format(Date(item.updatedAt))
+            holder.itemView.setOnClickListener {
+                startActivity(
+                    Intent(this@HistoryRecordActivity, JobDetailActivity::class.java)
+                        .putExtra(JobDetailActivity.EXTRA_JOB_ID, item.jobId)
+                )
+            }
         }
 
         override fun getItemCount(): Int = dataList.size

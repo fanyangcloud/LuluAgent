@@ -22,27 +22,38 @@ data class LlmResult(val text: String, val inputTokens: Int, val outputTokens: I
 class OpenAiCompatibleTransport(client: OkHttpClient = OkHttpClient()) {
     private val client = client.newBuilder()
         .connectTimeout(60, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
-        .callTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(180, TimeUnit.SECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
         .build()
     private val gson = Gson()
 
-    suspend fun generate(config: LlmConfig, system: String, user: String, temperature: Double? = null): LlmResult {
+    suspend fun generate(
+        config: LlmConfig,
+        system: String,
+        user: String,
+        temperature: Double? = null,
+        jsonMode: Boolean = true,
+        timeoutSeconds: Long = 180L
+    ): LlmResult {
         val messages = listOf(mapOf("role" to "system", "content" to system), mapOf("role" to "user", "content" to user))
         val payload = linkedMapOf<String, Any>("model" to config.model, "stream" to false)
         when (config.protocol) {
             ApiProtocol.CHAT_COMPLETIONS -> {
                 payload["messages"] = messages
-                payload["response_format"] = mapOf("type" to "json_object")
+                if (jsonMode) {
+                    payload["response_format"] = mapOf("type" to "json_object")
+                }
             }
             ApiProtocol.RESPONSES -> {
                 payload["input"] = messages
                 payload["store"] = false
-                payload["text"] = mapOf("format" to mapOf("type" to "json_object"))
+                if (jsonMode) {
+                    payload["text"] = mapOf("format" to mapOf("type" to "json_object"))
+                }
             }
         }
         if (temperature != null && config.endpoint().host == "api.deepseek.com" &&
@@ -52,9 +63,17 @@ class OpenAiCompatibleTransport(client: OkHttpClient = OkHttpClient()) {
         val request = Request.Builder().url(config.endpoint())
             .header("Authorization", "Bearer ${config.apiKey}")
             .post(gson.toJson(payload).toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+        val callClient = if (timeoutSeconds == 180L) {
+            client
+        } else {
+            client.newBuilder()
+                .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
+                .callTimeout(timeoutSeconds, TimeUnit.SECONDS)
+                .build()
+        }
         repeat(3) { attempt ->
             try {
-                return parse(execute(request), config.protocol)
+                return parse(execute(callClient, request), config.protocol)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: IOException) {
@@ -71,8 +90,8 @@ class OpenAiCompatibleTransport(client: OkHttpClient = OkHttpClient()) {
         val retryable = code == 429 || code in 500..599
     }
 
-    private suspend fun execute(request: Request): String = suspendCancellableCoroutine { continuation ->
-        val call = client.newCall(request)
+    private suspend fun execute(callClient: OkHttpClient, request: Request): String = suspendCancellableCoroutine { continuation ->
+        val call = callClient.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
