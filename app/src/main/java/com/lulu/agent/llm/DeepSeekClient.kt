@@ -226,7 +226,8 @@ class DeepSeekClient(
      */
     suspend fun generateDialogueReply(
         session: UnreadChatSession,
-        chatHistory: List<ChatMessageEntity>
+        chatHistory: List<ChatMessageEntity>,
+        resolvedJobId: String = session.resolveJobId()
     ): Result<DialogueReplyResponse> {
         val config = try { configRepository.getLlmConfig().validated() } catch (e: IllegalArgumentException) {
             return Result.failure(e)
@@ -257,7 +258,7 @@ class DeepSeekClient(
                     tokenUsageTracker.recordTokens(promptTokens, completionTokens)
                     jobRepository.recordLLMAudit(
                         scene = "CHAT_DIALOGUE",
-                        jobId = session.resolveJobId(),
+                        jobId = resolvedJobId,
                         modelName = request.model,
                         prompt = request.messages.lastOrNull()?.content ?: "",
                         response = rawJson,
@@ -275,17 +276,16 @@ class DeepSeekClient(
                 } catch (e: Exception) {
                     val parseErr = "对话回复结果处理失败"
                     Log.e(tag, parseErr)
-                    recordFailedAudit(session.resolveJobId(), request, rawJson, duration, parseErr)
+                    recordFailedAudit(resolvedJobId, request, rawJson, duration, parseErr)
                     Result.failure(e)
                 }
             },
             onFailure = { error ->
-                recordFailedAudit(session.resolveJobId(), request, "", duration, error.message ?: "网络异常")
+                recordFailedAudit(resolvedJobId, request, "", duration, error.message ?: "网络异常")
                 Result.failure(error)
             }
         )
     }
-
     /**
      * 设置页面连通性测试
      */

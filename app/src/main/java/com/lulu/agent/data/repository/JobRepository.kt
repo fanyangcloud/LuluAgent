@@ -102,7 +102,8 @@ class JobRepository(private val db: AppDatabase) {
         jobId: String,
         senderRole: String,
         messageText: String,
-        timestamp: Long = System.currentTimeMillis()
+        timestamp: Long = System.currentTimeMillis(),
+        targetStatus: String = JobEntity.STATUS_CHATTING
     ): Boolean = withContext(Dispatchers.IO) {
         val cleanText = messageText.trim()
         if (cleanText.isBlank()) return@withContext false
@@ -118,14 +119,13 @@ class JobRepository(private val db: AppDatabase) {
                     isProcessed = false
                 )
             )
-            // 同步刷新岗位的最后活跃时间
-            jobDao.updateChatActivity(jobId = jobId, timestamp = timestamp)
+            // 同步刷新岗位的最后活跃时间与状态
+            jobDao.updateChatActivity(jobId = jobId, status = targetStatus, timestamp = timestamp)
             true
         } else {
             false
         }
     }
-
     /**
      * 校验该岗位会话是否已经发送过附件简历（持久化防重锁）
      */
@@ -173,26 +173,41 @@ class JobRepository(private val db: AppDatabase) {
     }
 
     /**
-     * 根据聊天界面顶部 Job Card 获取或动态创建 JobEntity
-     * 应对 HR 主动发起的沟通（数据库此前无记录的情况）
+     * 根据聊天界面信息获取或动态创建 JobEntity
+     * 优先按精确 jobId 查找，未命中时按岗位名 + 公司包含关系 + HR 姓名兜底关联已有岗位，防止分裂出空壳记录
      */
     suspend fun findOrCreateJobFromChat(
         title: String,
         companyName: String,
-        salaryText: String
+        salaryText: String,
+        hrName: String = ""
     ): JobEntity = withContext(Dispatchers.IO) {
         val cleanTitle = title.trim()
         val cleanCompany = companyName.trim()
         val cleanSalary = salaryText.trim()
+        val cleanHrName = hrName.trim()
         val generatedJobId = md5("${cleanTitle}_${cleanCompany}_$cleanSalary")
 
         var job = jobDao.findByJobId(generatedJobId)
+        if (job == null && cleanTitle.isNotEmpty() && cleanCompany.isNotEmpty()) {
+            val strippedTitle = cleanTitle.removeSuffix("...").removeSuffix("…").trim()
+            val titlePrefix = if (strippedTitle != cleanTitle && strippedTitle.length >= 4) strippedTitle else ""
+            job = jobDao.findBestMatchFromChat(
+                title = cleanTitle,
+                titlePrefix = titlePrefix,
+                companyName = cleanCompany,
+                hrName = cleanHrName,
+                salaryText = cleanSalary
+            )
+        }
+
         if (job == null) {
             job = JobEntity(
                 jobId = generatedJobId,
                 title = cleanTitle,
                 companyName = cleanCompany,
                 salaryText = cleanSalary,
+                hrName = cleanHrName,
                 status = JobEntity.STATUS_CHATTING,
                 lastChatTimestamp = System.currentTimeMillis()
             )

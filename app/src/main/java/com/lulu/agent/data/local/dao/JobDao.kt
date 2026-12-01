@@ -22,6 +22,43 @@ interface JobDao {
     @Query("SELECT * FROM jobs WHERE job_id = :jobId LIMIT 1")
     suspend fun findByJobId(jobId: String): JobEntity?
 
+    @Query("""
+        SELECT * FROM jobs
+        WHERE (
+            title = :title
+            OR (:titlePrefix != '' AND title LIKE :titlePrefix || '%')
+        )
+        AND company_name != '' AND :companyName != ''
+        AND (
+            company_name = :companyName
+            OR (LENGTH(:companyName) >= 2 AND LENGTH(company_name) >= 2 AND (
+                company_name LIKE '%' || :companyName || '%'
+                OR :companyName LIKE '%' || company_name || '%'
+            ))
+        )
+        AND (
+            :hrName = '' OR hr_name = ''
+            OR hr_name = :hrName
+            OR (LENGTH(:hrName) >= 2 AND LENGTH(hr_name) >= 2 AND (
+                hr_name LIKE '%' || :hrName || '%'
+                OR :hrName LIKE '%' || hr_name || '%'
+            ))
+        )
+        ORDER BY
+            CASE WHEN :hrName != '' AND hr_name = :hrName THEN 0 ELSE 1 END,
+            CASE WHEN :salaryText != '' AND (salary_text = :salaryText OR salary_text LIKE :salaryText || '%') THEN 0 ELSE 1 END,
+            CASE WHEN job_description != '' THEN 0 ELSE 1 END,
+            updated_at DESC
+        LIMIT 1
+    """)
+    suspend fun findBestMatchFromChat(
+        title: String,
+        titlePrefix: String,
+        companyName: String,
+        hrName: String,
+        salaryText: String
+    ): JobEntity?
+
     @Query("SELECT EXISTS(SELECT 1 FROM jobs WHERE job_id = :jobId)")
     suspend fun isJobExists(jobId: String): Boolean
 

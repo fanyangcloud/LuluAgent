@@ -10,6 +10,7 @@ import com.lulu.agent.accessibility.task.SendGreetingTask
 import com.lulu.agent.agent.base.BaseAgent
 import com.lulu.agent.agent.evaluator.EvaluatorResult
 import com.lulu.agent.data.local.entity.ChatMessageEntity
+import com.lulu.agent.data.local.entity.JobEntity
 import com.lulu.agent.data.repository.ConfigRepository
 import com.lulu.agent.data.repository.JobRepository
 import com.lulu.agent.llm.DeepSeekClient
@@ -91,9 +92,14 @@ class CommunicatorAgent(
         val isTaskSuccess = taskDeferred.await()
 
         if (isTaskSuccess) {
-            jobRepository.markJobDelivered(jobId)
-            // 记入初次破冰对话记录
-            jobRepository.recordChatMessage(jobId, ChatMessageEntity.ROLE_ME, greetingText)
+            jobRepository.markJobCommunicated(jobId)
+            // 记入初次破冰对话记录（保持“已打招呼”状态，不直接变为“深入沟通中”）
+            jobRepository.recordChatMessage(
+                jobId = jobId,
+                senderRole = ChatMessageEntity.ROLE_ME,
+                messageText = greetingText,
+                targetStatus = JobEntity.STATUS_COMMUNICATED
+            )
             val todayTotal = jobRepository.getTodayCommunicatedCount()
             sendAgentLog("🎉 成功向【$company - $title】打招呼！今日累计: $todayTotal 次", isHighlight = true)
             onSuccess()
@@ -110,21 +116,26 @@ class CommunicatorAgent(
         onSuccess: () -> Unit,
         onFailed: (String) -> Unit
     ) {
-        val jobId = session.resolveJobId()
         val hrName = session.hrName
         val compAndTitle = "${session.companyName} - ${session.jobTitle}"
 
         sendAgentLog("📨 正在处理【$hrName ($compAndTitle)】的消息...")
 
-        // 1. 会话熔断排查：若此前已拉黑关闭，直接跳过不浪费 Token
-        if (jobRepository.isChatClosed(jobId)) {
+        // 1. 先关联或创建本地 JobEntity，后续统一使用匹配到的真实 jobId
+        val matchedJob = jobRepository.findOrCreateJobFromChat(
+            title = session.jobTitle,
+            companyName = session.companyName,
+            salaryText = session.salaryText,
+            hrName = session.hrName
+        )
+        val jobId = matchedJob.jobId
+
+        // 2. 会话熔断排查：若此前已拉黑关闭，直接跳过不浪费 Token
+        if (matchedJob.isChatClosed || jobRepository.isChatClosed(jobId)) {
             sendAgentLog("⚠️ 该会话此前已触发熔断拉黑，跳过回复")
             onSuccess()
             return
         }
-
-        // 2. 绑定或动态补全本地 JobEntity
-        jobRepository.findOrCreateJobFromChat(session.jobTitle, session.companyName, session.salaryText)
 
         // 3. 登记 HR 最新发来的留言，并检查该会话此前是否已经发过附件简历
         jobRepository.recordChatMessage(jobId, ChatMessageEntity.ROLE_HR, session.lastMessage)
@@ -146,7 +157,7 @@ class CommunicatorAgent(
             val history = jobRepository.getRecentChatHistory(jobId, limit = 8)
             sendAgentLog("🧠 正在结合前序对话上下文推演答复...")
 
-            val llmResult = deepSeekClient.generateDialogueReply(session, history)
+            val llmResult = deepSeekClient.generateDialogueReply(session, history, resolvedJobId = jobId)
             llmResult.fold(
                 onSuccess = { resp ->
                     finalDecision = resp.decision
